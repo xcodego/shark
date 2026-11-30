@@ -288,6 +288,11 @@ func NewOption(project string, name string) (*Options, error) {
 	return NewOptionWithRsaAndConfigFile(project, name, "", "")
 }
 
+// NewOptionWithRsa 从默认配置文件 ./config/config.yaml 加载选项，并用 RSA 私钥解密密码。
+func NewOptionWithRsa(project string, name string, rsa string) (*Options, error) {
+	return NewOptionWithRsaAndConfigFile(project, name, rsa, "")
+}
+
 // NewOptionWithConfigFile 从指定配置文件加载选项，不解密密码。
 func NewOptionWithConfigFile(project string, name string, configFile string) (*Options, error) {
 	v := viper.New()
