@@ -108,6 +108,13 @@ func (c *Client) get_conn() *amqp.Connection {
 	return conn
 }
 
+// get_conn_state 线程安全地获取当前连接及其生命周期 context。
+func (c *Client) get_conn_state() (*amqp.Connection, context.Context) {
+	c.connLock.Lock()
+	defer c.connLock.Unlock()
+	return c.conn, c.connectionCtx
+}
+
 // get_channel 线程安全地获取当前 channel。
 func (c *Client) get_channel() *amqp.Channel {
 	c.connLock.Lock()
@@ -116,14 +123,15 @@ func (c *Client) get_channel() *amqp.Channel {
 	return channel
 }
 
-// set_conn 更新连接；传入 nil 时关闭当前连接。
-func (c *Client) set_conn(conn *amqp.Connection) {
+// set_connection 在同一把锁内更新连接与 connectionCtx；conn 为 nil 时关闭当前连接。
+func (c *Client) set_connection(conn *amqp.Connection, connCtx context.Context) {
 	c.connLock.Lock()
 	defer c.connLock.Unlock()
 	if c.conn != nil && conn == nil {
 		c.conn.Close()
 	}
 	c.conn = conn
+	c.connectionCtx = connCtx
 }
 
 // set_channel 更新 channel；传入 nil 时关闭当前 channel。
@@ -169,8 +177,7 @@ func (c *Client) connect(index int, wg *sync.WaitGroup) {
 			continue
 		}
 		connectionCtx, cancel := context.WithCancel(context.Background())
-		c.connectionCtx = connectionCtx
-		c.set_conn(conn)
+		c.set_connection(conn, connectionCtx)
 		c.set_channel(channel)
 		if count > 0 {
 			c.logger.Info("重连Rabbitmq成功", zap.String("host", c.config.Host[index]))
@@ -190,7 +197,7 @@ func (c *Client) connect(index int, wg *sync.WaitGroup) {
 			c.logger.Warn("Rabbitmq连接已关闭", zap.String("host", c.config.Host[index]), zap.Error(e))
 			cancel()
 			c.set_channel(nil)
-			c.set_conn(nil)
+			c.set_connection(nil, nil)
 			count++
 		}
 	}
@@ -246,12 +253,8 @@ func (c *Client) Consume(exchange string, queue string, key string, handler func
 			if c.ctx.Err() != nil {
 				return
 			}
-			if c.connectionCtx != nil && c.connectionCtx.Err() != nil {
-				time.Sleep(1 * time.Second)
-				continue
-			}
-			conn := c.get_conn()
-			if conn == nil {
+			conn, connCtx := c.get_conn_state()
+			if conn == nil || connCtx == nil || connCtx.Err() != nil {
 				time.Sleep(1 * time.Second)
 				continue
 			}
@@ -271,7 +274,7 @@ func (c *Client) Consume(exchange string, queue string, key string, handler func
 			if err != nil {
 				time.Sleep(time.Second)
 			} else {
-				c.handle_channel(data, handler)
+				c.handle_channel(connCtx, data, handler)
 			}
 			channel.Close()
 		}
@@ -291,11 +294,12 @@ func (c *Client) self_handle(msg amqp.Delivery, handler func(amqp.Delivery)) {
 	handler(msg)
 }
 
-// handle_channel 逐条调用 handler，直到 deliveries 通道关闭、连接断开或 ctx 取消。
-func (c *Client) handle_channel(channel <-chan amqp.Delivery, handler func(amqp.Delivery)) {
+// handle_channel 逐条调用 handler，直到 deliveries 通道关闭、本轮连接断开或 ctx 取消。
+// connCtx 为本轮订阅对应的连接生命周期，由调用方从 get_conn_state 取出后传入。
+func (c *Client) handle_channel(connCtx context.Context, channel <-chan amqp.Delivery, handler func(amqp.Delivery)) {
 	for {
 		select {
-		case <-c.connectionCtx.Done():
+		case <-connCtx.Done():
 			return
 		case <-c.ctx.Done():
 			return
@@ -337,12 +341,8 @@ func (c *Client) BatchConsume(exchange string, queue string, key string, cfg *Ba
 			if c.ctx.Err() != nil {
 				return
 			}
-			if c.connectionCtx != nil && c.connectionCtx.Err() != nil {
-				time.Sleep(1 * time.Second)
-				continue
-			}
-			conn := c.get_conn()
-			if conn == nil {
+			conn, connCtx := c.get_conn_state()
+			if conn == nil || connCtx == nil || connCtx.Err() != nil {
 				time.Sleep(time.Second)
 				continue
 			}
@@ -358,6 +358,11 @@ func (c *Client) BatchConsume(exchange string, queue string, key string, cfg *Ba
 			dataChannel, err := channel.Consume(queue, fmt.Sprintf("%v.%v", c.name, c.id),
 				false, false, false, false, nil,
 			)
+			if err != nil {
+				channel.Close()
+				time.Sleep(time.Second)
+				continue
+			}
 			// 中转通道：连接断开或 ctx 取消时关闭它，使下面的 DrainChannelN 能及时返回
 			drainChannel := make(chan amqp.Delivery, batchSize*2)
 			go func() {
@@ -367,18 +372,13 @@ func (c *Client) BatchConsume(exchange string, queue string, key string, cfg *Ba
 					case <-c.ctx.Done():
 						close(drainChannel)
 						return
-					case <-c.connectionCtx.Done():
+					case <-connCtx.Done():
 						close(drainChannel)
 						return
 					}
 				}
 				close(drainChannel)
 			}()
-			if err != nil {
-				channel.Close()
-				time.Sleep(time.Second)
-				continue
-			}
 			ctx, cancel := context.WithCancel(c.ctx)
 			safeHandler := func(msgs []amqp.Delivery) (result bool) {
 				defer func() {
@@ -394,6 +394,9 @@ func (c *Client) BatchConsume(exchange string, queue string, key string, cfg *Ba
 			}
 			for {
 				messages := sharkutils.DrainChannelN(ctx, drainChannel, batchSize, *cfg.Timeout)
+				if len(messages) == 0 {
+					break
+				}
 				result := safeHandler(messages)
 				if !result {
 					cancel()
