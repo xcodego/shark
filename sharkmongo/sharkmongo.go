@@ -1,5 +1,5 @@
 // Package sharkmongodb 提供 MongoDB 客户端创建和连接检查，以及基于 Change Stream 的变更监听（BinlogListener）。
-package sharkmongodb
+package sharkmongo
 
 import (
 	"context"

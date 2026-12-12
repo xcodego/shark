@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/xcodego/shark/sharkapp"
-	"github.com/xcodego/shark/sharkdb"
 )
 
 // @title game-demo API
@@ -34,7 +33,6 @@ func main() {
 // Test 是示例应用的业务组件，实现 sharkapp.AppComponent。
 type Test struct {
 	svc *sharkapp.App
-	cdc *sharkdb.BinlogListener
 }
 
 // Start 在应用启动时由 Hunt 调用，不阻塞。

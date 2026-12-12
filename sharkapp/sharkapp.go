@@ -27,7 +27,7 @@ import (
 	"github.com/xcodego/shark/sharkhttp"
 	"github.com/xcodego/shark/sharkkafka"
 	"github.com/xcodego/shark/sharkminio"
-	"github.com/xcodego/shark/sharkmongodb"
+	sharkmongodb "github.com/xcodego/shark/sharkmongo"
 	"github.com/xcodego/shark/sharkrabbitmq"
 	"github.com/xcodego/shark/sharkredis"
 	"github.com/xcodego/shark/sharkrisingwave"
