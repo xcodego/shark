@@ -40,6 +40,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/redis/go-redis/v9"
+	idsdk "github.com/xcodego/idservice/sdk"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
@@ -64,6 +65,8 @@ type App struct {
 	Name string
 	// Project 项目名称。
 	Project string
+
+	IdService *idsdk.Client
 
 	// Db MySQL 数据库连接。
 	Db *gorm.DB
@@ -170,6 +173,14 @@ func New(options *Options) (*App, error) {
 
 	app.sharklog = sharklog.New(app.Context, app.Name, app.Id)
 	app.Logger = app.sharklog.Zap
+
+	if len(options.idservice) > 0 {
+		idservice, err := idsdk.NewClient(options.idservice)
+		if err != nil {
+			return nil, err
+		}
+		app.IdService = idservice
+	}
 
 	// ---- Kafka 初始化 ----
 	if options.kafka != nil {

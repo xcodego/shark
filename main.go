@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/xcodego/shark/sharkapp"
 )
 
@@ -45,5 +47,9 @@ func (t *Test) Stop() {}
 
 // Test 是示例业务入口，留空供使用者填充。
 func (t *Test) Test() {
-
+	id, err := t.svc.IdService.Id(t.svc.Context)
+	if err != nil {
+		fmt.Println(err)
+	}
+	fmt.Println("fuck:", id)
 }

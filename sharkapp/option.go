@@ -27,6 +27,7 @@ type Options struct {
 	db            *sharkdb.Config         // MySQL/GORM 数据库配置
 	env           string                  // 运行环境: dev / test / prod
 	name          string                  // 服务名称
+	idservice     []string                // id服务地址
 	minio         *sharkminio.Config      // MinIO 对象存储配置
 	timer         bool                    // 是否启用定时器
 	pprof         int                     // pprof 端口
@@ -47,6 +48,12 @@ type Options struct {
 	rsaPrivateKey *rsa.PrivateKey         // RSA 私钥，用于解密配置中的密码
 	antpool       int                     // ants 池大小；<= 0 时使用无容量上限的池（配置文件与 WithXxx 均不设置，默认为 0）
 	kafkalog      bool                    // 是否启用 Kafka 日志
+}
+
+// WithIdService 设置IdService地址。
+func (o *Options) WithIdService(config []string) *Options {
+	o.idservice = config
+	return o
 }
 
 // WithDB 设置 MySQL 数据库配置；配置为空时不修改现有值。
@@ -367,6 +374,7 @@ func NewOptionWithRsaAndConfigFile(project string, name string, rsa string, conf
 	}
 
 	// 解析各中间件配置；未配置 host 的中间件保持 nil，密码按需解密。
+	opts.parseIdService(v)
 	opts.parseRedisCluster(v)
 	opts.parseRedisClient(v)
 	opts.parseRedis(v)
@@ -575,4 +583,9 @@ func (o *Options) parseEtcd(v *viper.Viper) {
 		User:     strings.TrimSpace(v.GetString("etcd.user")),
 		Password: o.decryptPassword(strings.TrimSpace(v.GetString("etcd.password"))),
 	}
+}
+
+// parseIdService 解析 idservice 配置。
+func (o *Options) parseIdService(v *viper.Viper) {
+	o.idservice = readSlices(v, "idservice")
 }
