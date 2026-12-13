@@ -1,5 +1,5 @@
-// Package sharkdb 封装 MySQL（GORM）连接、链式查询（SharkTable）、
-// Keyset 游标分页与导出（TableScan）以及 Binlog 监听（BinlogListener）。
+// Package sharkdb 封装 MySQL（GORM）连接、链式查询（SharkTable），
+// 以及 Keyset 游标分页与导出（TableScan）。
 package sharkdb
 
 import (

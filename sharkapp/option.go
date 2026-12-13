@@ -295,24 +295,16 @@ func NewOptionWithRsa(project string, name string, rsa string) (*Options, error)
 
 // NewOptionWithConfigFile 从指定配置文件加载选项，不解密密码。
 func NewOptionWithConfigFile(project string, name string, configFile string) (*Options, error) {
-	v := viper.New()
-	v.SetConfigFile(configFile)
-	v.SetConfigType("yaml")
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	v.AutomaticEnv()
-
-	if err := v.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			return nil, fmt.Errorf("read config file failed: %w", err)
-		}
-	}
-
 	return NewOptionWithRsaAndConfigFile(project, name, "", configFile)
 }
 
 // NewOptionWithRsaAndConfigFile 从 YAML 文件加载选项，并可用 RSA 私钥解密密码。
 // configFile 为空时使用 ./config/config.yaml；指定的文件不存在或无法读取时返回 error。
 // rsa 为空表示不解密密码；非空时必须是 PKCS#1 或 PKCS#8 PEM 格式，解析失败会 panic。
+//
+// 中间件配置按节读取（redis / redis_cluster / redis_client / db / elastic / clickhouse /
+// minio / kafka / mongodb / rabbitmq / risingwave / etcd）；未配置 host 的节保持 nil。
+// 环境变量优先于文件（AutomaticEnv），键名规则见 config/config.yaml 头部说明。
 func NewOptionWithRsaAndConfigFile(project string, name string, rsa string, configFile string) (*Options, error) {
 	if project == "" {
 		return nil, fmt.Errorf("project required")
@@ -452,6 +444,7 @@ func (o *Options) parseRedis(v *viper.Viper) {
 }
 
 // parseDB 解析 MySQL 数据库配置。
+// tls 非空时启用 TLS（任意非空字符串均可，内部统一注册为名为 "tidb" 的配置）。
 func (o *Options) parseDB(v *viper.Viper) {
 	hosts := readSlices(v, "db.host")
 	if len(hosts) == 0 {
@@ -462,6 +455,7 @@ func (o *Options) parseDB(v *viper.Viper) {
 		User:                  strings.TrimSpace(v.GetString("db.user")),
 		Password:              o.decryptPassword(strings.TrimSpace(v.GetString("db.password"))),
 		Database:              strings.TrimSpace(v.GetString("db.database")),
+		Tls:                   strings.TrimSpace(v.GetString("db.tls")),
 		MaxIdleConns:          v.GetInt("db.max_idle_conns"),
 		MaxOpenConns:          v.GetInt("db.max_open_conns"),
 		ConnMaxIdleMinute:     v.GetInt("db.conn_max_idle_minute"),
