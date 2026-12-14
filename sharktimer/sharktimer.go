@@ -7,10 +7,11 @@ package sharktimer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/xcodego/shark/sharksnowflake"
+	"github.com/google/uuid"
 
 	"github.com/panjf2000/ants/v2"
 	"github.com/redis/go-redis/v9"
@@ -31,7 +32,6 @@ type Client struct {
 	ctx             context.Context
 	timerCallback   sync.Map
 	timerKey        string
-	snowFlake       *sharksnowflake.Snowflake
 	pool            *ants.Pool
 	redis           TimerRedis
 	logger          *zap.Logger
@@ -59,7 +59,6 @@ func NewTimer(ctx context.Context, project string, name string, id string, redis
 		logger:        logger,
 		timerCallback: sync.Map{},
 		timerKey:      fmt.Sprintf("%v:timer:%v-%v", project, name, id),
-		snowFlake:     sharksnowflake.New(),
 		pool:          pool,
 	}
 	go t.processTimer()
@@ -193,7 +192,7 @@ func (t *Client) processTimer() {
 
 // AddTimer 添加 durnation 后到期的定时任务并返回雪花算法生成的 ID；callback 为 nil 时到期使用默认回调。
 func (t *Client) AddTimer(durnation time.Duration, callback func()) string {
-	id := cast.ToString(t.snowFlake.Generate())
+	id := strings.Replace(uuid.New().String(), "-", "", -1)
 	timestamp := time.Now().Add(durnation).UnixMilli()
 	t.redis.ZAdd(t.ctx, t.timerKey, redis.Z{Score: float64(timestamp), Member: id})
 	if callback != nil {
