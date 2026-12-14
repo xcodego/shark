@@ -47,7 +47,6 @@ type Options struct {
 	http          int                     // HTTP 端口
 	rsaPrivateKey *rsa.PrivateKey         // RSA 私钥，用于解密配置中的密码
 	antpool       int                     // ants 池大小；<= 0 时使用无容量上限的池（配置文件与 WithXxx 均不设置，默认为 0）
-	kafkalog      bool                    // 是否启用 Kafka 日志
 }
 
 // WithIdService 设置IdService地址。
@@ -74,12 +73,6 @@ func (o *Options) WithRedis(config *sharkredis.Config) *Options {
 		return o
 	}
 	o.redis = config
-	return o
-}
-
-// WithKafkaLog 设置是否启用 Kafka 日志。
-func (o *Options) WithKafkaLog(config bool) *Options {
-	o.kafkalog = config
 	return o
 }
 
@@ -346,16 +339,15 @@ func NewOptionWithRsaAndConfigFile(project string, name string, rsa string, conf
 	}
 
 	opts := &Options{
-		project:  project,
-		name:     name,
-		env:      strings.TrimSpace(v.GetString("env")),
-		id:       strings.TrimSpace(v.GetString("id")),
-		kafkalog: v.GetBool("kafkalog"),
-		timer:    v.GetBool("timer"),
-		pprof:    v.GetInt("pprof"),
-		grpc:     v.GetInt("grpc"),
-		health:   v.GetInt("health"),
-		http:     v.GetInt("http"),
+		project: project,
+		name:    name,
+		env:     strings.TrimSpace(v.GetString("env")),
+		id:      strings.TrimSpace(v.GetString("id")),
+		timer:   v.GetBool("timer"),
+		pprof:   v.GetInt("pprof"),
+		grpc:    v.GetInt("grpc"),
+		health:  v.GetInt("health"),
+		http:    v.GetInt("http"),
 	}
 
 	if rsa != "" {

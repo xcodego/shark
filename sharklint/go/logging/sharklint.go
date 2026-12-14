@@ -50,7 +50,7 @@ func (v Violation) Error() string {
 
 // Lint 递归检查 dir 中所有非测试 .go 文件，不跟随符号链接。
 // 检查禁止直接打印（fmt.Print*、内置 print/println）、导入标准库 log 或 log/slog、使用 zap 全局 Logger，
-// 以及在业务代码中创建 Logger（仅 sharklog 包的 New 函数可以创建）。
+// 以及在业务代码中创建 Logger（仅 sharkapp 包的 New 函数可以创建）。
 // 可在违规行的上一行用 force ignore 注释豁免。
 func Lint(dir string) error {
 	info, err := os.Lstat(dir)
@@ -183,9 +183,9 @@ func isSharklintCommand(path string) bool {
 		strings.HasSuffix(path, "/sharklint/cmd/sharklint/main.go")
 }
 
-// isLoggerFactoryCall 判断 position 是否位于 sharklog 包的 New 函数体内, 只有这里允许创建 Logger。
+// isLoggerFactoryCall 判断 position 是否位于 sharkapp 包的 New 函数体内, 只有这里允许创建 Logger。
 func isLoggerFactoryCall(path string, file *ast.File, position token.Pos) bool {
-	if file.Name.Name != "sharklog" || filepath.Base(filepath.Dir(path)) != "sharklog" {
+	if file.Name.Name != "sharkapp" || filepath.Base(filepath.Dir(path)) != "sharkapp" {
 		return false
 	}
 	for _, declaration := range file.Decls {

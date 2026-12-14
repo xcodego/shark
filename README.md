@@ -13,7 +13,7 @@ Shark 封装了微服务开发中常见的中间件和工具库，提供统一�
 ## 特性
 
 - **统一配置** — `config.yaml` 加载全部中间件，结构体带 json/yaml/mapstructure 标签；环境变量优先于文件
-- **双通道日志** — 控制台（Console Encoder）与 Kafka（JSON Encoder）经 `zapcore.NewTee` 合并；设置 Kafka Writer 后，每条 Kafka 日志附带 Snowflake `log_id`
+- **结构化日志** — `App.Logger` 为控制台 `*zap.Logger`（Console Encoder），由 `sharkapp.New` 创建并注入给各组件
 - **gRPC 服务发现** — 服务端只监听，不向 Redis 注册自身；客户端读取外部写入的地址列表，round_robin 负载均衡，指数退避重试
 - **Snowflake ID** — 距纪元的秒数（高位）加 19 位序列号，每秒最多 52 万个 int64；故意没有 worker id，序列用尽时持锁等到下一秒
 - **SQL 条件构建** — 流式 API 构建参数化 WHERE / JOIN ON，支持 AND/OR 嵌套和字段对字段比较；nil、空切片、空 map 会跳过，0 和空字符串不会
@@ -54,7 +54,7 @@ sharklint /path/to/project
 - `panic`：递归扫描所有非测试 `.go` 文件，不跟随符号链接，禁止直接调用内置 `panic`（`package main` 的入口函数 `main` 除外）。
 - `maprace`：通过类型信息检查当前构建条件下的非测试 Go 包，检查直接 `go func(...)` 和 `sharkapp.App.SafeGo` 的函数字面量捕获的 map 的索引读写、`delete`、`clear`、`len` 和遍历；也比较同一函数中启动后的访问和其他异步闭包。单纯的并发只读不报告；共享 map 的异步写入若未持有 `sync.Mutex` 或 `sync.RWMutex` 的写锁会报告，互相冲突的访问须持有同一个锁（读操作允许读锁）。控制流分支合并时仅认可所有路径均持有的锁。检查采用保守近似，异步写入即使实际只执行一次也可能报告；不识别同步等待、channel、跨函数调用、map 或锁的别名、闭包参数传入的 map、间接调用、其他协程池和自定义锁，不能替代 `go test -race`。仅分析函数声明内的直接异步闭包，不追踪嵌套函数、复杂 map 表达式或 map 重新赋值，启动位置之前的访问不考虑循环下一次迭代；需要 Go 模块或工作区，不检查其他构建条件、vendor 和嵌套模块。
 - `syncpair`：通过类型信息和函数内控制流检查 `sync.Mutex` / `sync.RWMutex` 的 `Lock`、`Unlock` 和 `RLock`、`RUnlock` 配对，及局部 `sync.WaitGroup` 的常量 `Add`、`Done` 配对；检查返回或显式 panic 路径，并识别直接 `defer` 释放。WaitGroup 支持直接 `go func` 和 `sharkapp.App.SafeGo` 闭包捕获的 `Done` 或负数 `Add`，检查闭包分支是否遗漏完成操作，以及 `Wait` 前是否存在未完成的计数。检查为近似分析，不推断分支条件之间的关系，可能误报；计数上限为 64。WaitGroup 被传给其他函数、被其他回调捕获、使用动态或超出 ±64 的 Add，或在工作闭包中增加计数时不检查该对象；不追踪别名、重新赋值、闭包参数、跨函数完成、嵌套协程、自定义协程池或 defer 闭包。使用 `TryLock` / `TryRLock` 的锁不检查；锁通过参数或字段在函数间转移、间接调用和复杂接收者也无法可靠分析；仅在函数内有获取操作或锁为局部变量时报告多余释放。需要 Go 模块或工作区，不检查其他构建条件、vendor 和嵌套模块。
-- `logging`：禁止使用 `fmt.Print*`、导入 `log`/`log/slog` 或使用 zap 全局 Logger；业务代码应使用注入的 `*zap.Logger`。只有 `sharklog.New` 可创建 Logger；`sharkdb/binloglistener.go` 中为 go-mysql 提供的 `log/slog` 适配除外，检查器命令的格式化输出不作为日志处理。
+- `logging`：禁止使用 `fmt.Print*`、导入 `log`/`log/slog` 或使用 zap 全局 Logger；业务代码应使用注入的 `*zap.Logger`。只有 `sharkapp.New` 可创建 Logger；`sharkdb/binloglistener.go` 中为 go-mysql 提供的 `log/slog` 适配除外，检查器命令的格式化输出不作为日志处理。
 - `unreachable`：运行 `go vet -unreachable=true`，只启用 unreachable 分析器。
 - `swagger`：仅检查 Gin 和 `net/http` 的 POST 路由是否关联 Swagger handler 文档，校验 `@Router` 路径和方法、路径参数、请求体绑定类型、`@Success` 类型，并要求请求/响应结构体的具名字段有注释；嵌入结构体成员本身可不写注释，但会递归检查其内部字段。可识别 Gin `Group` 前缀及字符串常量路由；成功响应类型比对覆盖 handler 中直接调用 Gin JSON 响应的方法，Shark 的 `sharkerror.Error` 可作为 HTTP 200 错误响应与成功响应并存。动态路由会报告无法静态校验；间接响应和外部依赖结构体字段无法验证。
 
@@ -89,7 +89,6 @@ grpc: 3929
 health: 3930      # GET /health，只表示进程在听
 pprof: 3931
 timer: true       # 依赖 Redis
-kafkalog: true    # 依赖 kafka，topic 为 {project}_game_log_{env}
 
 db:
   host: 127.0.0.1:4000
@@ -151,7 +150,7 @@ func (s *MyService) Start() {
 3. 取消 Context，等待 500ms 和已登记的 WaitGroup；
 4. 停后台任务：定时器、RabbitMQ（先发完队列中的消息）、gRPC 客户端连接；
 5. 关闭数据客户端：Elasticsearch、MongoDB（各最长 5 秒）、etcd、ClickHouse、RisingWave、MySQL、Redis；
-6. 关闭日志的 Kafka 推送，关闭 Kafka 客户端，最后释放协程池（最长 5 秒，等待仍在运行的任务）。
+6. 关闭 Kafka 客户端，最后释放协程池（最长 5 秒，等待仍在运行的任务）。
 
 MinIO 没有需要关闭的资源。关闭失败只记录日志，不中断后续步骤。`New` 失败返回 error 时没有 App，已创建的连接不会被自动关闭。
 
@@ -159,9 +158,8 @@ MinIO 没有需要关闭的资源。关闭失败只记录日志，不中断后�
 
 | 包名 | 功能 | 核心导出 |
 |------|------|----------|
-| `sharkapp` | 应用启动与生命周期 | `App`, `New`, `NewOption`, `Hunt`, `SafeGo`, `RunInPool`, `WithTimeout`, `ParallelCall` |
+| `sharkapp` | 应用启动与生命周期 | `App`, `New`, `NewOption`, `Hunt`, `SafeGo`, `RunInPool`, `WithTimeout`, `ParallelCall`；`App.Logger` |
 | `sharklint` | Go 源码检查 | `Lint`；命令行 `sharklint <目录>` |
-| `sharklog` | 控制台 + Kafka 日志 | `SharkLog`, `New`, `SetKafkaWriter`, `Close`（先 Sync） |
 | `sharkdb` | MySQL / GORM | `Config`, `NewDb`, `Close`, `NewTable`, `NewTableScan`, `BinlogListener` |
 | `sharksql` | SQL 条件、表达式、分页 | `SqlBuilder`, `NewSql`, `Where`, `PageQuery`, `IsDuplicateKeyError` |
 | `sharkredis` | Redis 集群 / 单机 | `NewCluster`, `NewClient`, `Helper`, `Scan`, `Unlink`, `SharkMutex` |
@@ -207,17 +205,13 @@ app.RunInPool(func(args ...any) {
 
 `WithTimeout` 在池中执行函数。超时返回错误字符串 `"timeout"`，函数本身会继续在后台跑，应监听传入的 context。`ParallelCall` 等待全部函数结束后用 `errors.Join` 合并错误。
 
-### 日志 (`sharklog`)
+### 日志 (`App.Logger`)
+
+`sharkapp.New` 会创建控制台 `*zap.Logger` 并挂到 `app.Logger`，同时注入给已初始化的中间件。业务代码应使用注入的 Logger，不要自行 `zap.New`。
 
 ```go
-log := sharklog.New(ctx, "myproject", "instance-1")
-writer, _ := kafkaClient.Writer("app-logs", nil)
-log.SetKafkaWriter(writer) // 只能设置一次
-
-log.Zap.Info("服务启动", zap.String("env", "prod"))
+app.Logger.Info("服务启动", zap.String("env", app.Env))
 ```
-
-未设置 Writer 时 Kafka 侧直接丢弃，控制台仍输出。Kafka 消息字段为 `log_id`、`server_name`（`name-id`）、`server_host`、`msg`。应用在 `kafkalog: true` 且 Kafka 已连接时，自动把日志写到 `{project}_game_log_{env}`。
 
 ### 数据库 (`sharkdb`)
 
@@ -503,7 +497,7 @@ config.yaml / 环境变量
         │
         ▼
 sharkapp.New
-  ants 池 → 日志 → Kafka（可选 kafkalog）
+  ants 池 → 日志（控制台） → Kafka
   → Redis（集群，不支持时回退单机；再补显式配置）
   → MySQL → Elasticsearch → RabbitMQ → RisingWave
   → etcd → MongoDB → MinIO → ClickHouse
@@ -513,7 +507,7 @@ sharkapp.New
         ▼
 App.Hunt：Start() → gRPC Run → 等待信号
 退出时：停入口 → 组件 Stop → 取消 Context → 500ms → WaitGroup
-          → 定时器/RabbitMQ/gRPC 客户端 → 数据客户端 → 日志 → Kafka → 协程池
+          → 定时器/RabbitMQ/gRPC 客户端 → 数据客户端 → Kafka → 协程池
 ```
 
 ## 作者

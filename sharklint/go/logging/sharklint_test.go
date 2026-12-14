@@ -70,14 +70,14 @@ func bad(logger *z.Logger) {
 	}
 }
 
-// TestLintAliasesDotImportsAndFactory 验证别名、点导入、内置 print 的识别, 以及 sharklog.New 和 CLI 输出的例外。
+// TestLintAliasesDotImportsAndFactory 验证别名、点导入、内置 print 的识别, 以及 sharkapp.New 和 CLI 输出的例外。
 func TestLintAliasesDotImportsAndFactory(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "logging.go"), `package example
 import . "fmt"
 func bad() { println("builtin"); Println("dot import") }
 `)
-	writeFile(t, filepath.Join(dir, "sharklog", "logger.go"), `package sharklog
+	writeFile(t, filepath.Join(dir, "sharkapp", "sharkapp.go"), `package sharkapp
 import "go.uber.org/zap"
 func New() { zap.NewNop() }
 func helper() { zap.NewNop() }
@@ -90,11 +90,11 @@ func main() { fmt.Fprintln(nil, "command output") }
 	err := logging.Lint(dir)
 	if err == nil || !strings.Contains(err.Error(), "logging.go:3:14:") ||
 		!strings.Contains(err.Error(), "logging.go:3:34:") ||
-		!strings.Contains(err.Error(), "logger.go:4:17:") {
+		!strings.Contains(err.Error(), "sharkapp.go:4:17:") {
 		t.Fatalf("应当报告内置、点导入及工厂外的直接打印或 Logger 创建，实际得到 %v", err)
 	}
-	if strings.Contains(err.Error(), "logger.go:3:") || strings.Contains(err.Error(), "main.go") {
-		t.Errorf("sharklog.New 可创建基础 Logger，CLI 输出不属于日志: %v", err)
+	if strings.Contains(err.Error(), "sharkapp.go:3:") || strings.Contains(err.Error(), "main.go") {
+		t.Errorf("sharkapp.New 可创建基础 Logger，CLI 输出不属于日志: %v", err)
 	}
 }
 
