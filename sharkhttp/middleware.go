@@ -29,7 +29,7 @@ func corsMiddleware() gin.HandlerFunc {
 		method := ctx.Request.Method
 
 		ctx.Header("Access-Control-Allow-Origin", "*")
-		ctx.Header("Access-Control-Allow-Headers", "Content-Type, x-token, Content-Length, X-Requested-With")
+		ctx.Header("Access-Control-Allow-Headers", "Content-Type, x-token, sign,Content-Length, X-Requested-With")
 		ctx.Header("Access-Control-Allow-Methods", "GET,POST")
 		ctx.Header("Access-Control-Expose-Headers", "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type")
 		ctx.Header("Access-Control-Max-Age", "7200")
