@@ -188,20 +188,26 @@ func (s *Client) Close() error {
 }
 
 // ReaderConfig 配置 Kafka Reader，字段为 nil 时使用默认值。
-// 默认：MinBytes 1、MaxBytes 10MB、StartOffset 为 FirstOffset（仅对新消费组生效）。
+// 默认：MinBytes 1、MaxBytes 10MB、StartOffset 为 FirstOffset（仅对新消费组生效）、
+// MaxWait 与 ReadBatchTimeout 均为 1s。kafka-go 在 Close 时会等正在进行的拉取结束，
+// 这两项决定空闲拉取的最长阻塞，也就决定了退出时 Close 的最长等待。
 type ReaderConfig struct {
-	MinBytes    *int
-	MaxBytes    *int
-	StartOffset *int64
+	MinBytes         *int
+	MaxBytes         *int
+	StartOffset      *int64
+	MaxWait          *time.Duration
+	ReadBatchTimeout *time.Duration
 }
 
 // Reader 为 topic 和消费组创建 Kafka Reader，调用方负责关闭。
 func (s *Client) Reader(topic string, group string, cfg *ReaderConfig) *kafka.Reader {
 	if cfg == nil {
 		cfg = &ReaderConfig{
-			MinBytes:    sharkutils.Pointer(1),
-			MaxBytes:    sharkutils.Pointer(10 * 1024 * 1024),
-			StartOffset: sharkutils.Pointer(kafka.FirstOffset),
+			MinBytes:         sharkutils.Pointer(1),
+			MaxBytes:         sharkutils.Pointer(10 * 1024 * 1024),
+			StartOffset:      sharkutils.Pointer(kafka.FirstOffset),
+			MaxWait:          sharkutils.Pointer(time.Second),
+			ReadBatchTimeout: sharkutils.Pointer(time.Second),
 		}
 	}
 	if cfg.MinBytes == nil {
@@ -213,6 +219,12 @@ func (s *Client) Reader(topic string, group string, cfg *ReaderConfig) *kafka.Re
 	if cfg.StartOffset == nil {
 		cfg.StartOffset = sharkutils.Pointer(kafka.FirstOffset)
 	}
+	if cfg.MaxWait == nil {
+		cfg.MaxWait = sharkutils.Pointer(time.Second)
+	}
+	if cfg.ReadBatchTimeout == nil {
+		cfg.ReadBatchTimeout = sharkutils.Pointer(time.Second)
+	}
 	reader := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:           s.config.Host,
 		Topic:             topic,
@@ -221,6 +233,8 @@ func (s *Client) Reader(topic string, group string, cfg *ReaderConfig) *kafka.Re
 		MaxBytes:          *cfg.MaxBytes,
 		Dialer:            s.dialer,
 		StartOffset:       *cfg.StartOffset,
+		MaxWait:           *cfg.MaxWait,
+		ReadBatchTimeout:  *cfg.ReadBatchTimeout,
 		SessionTimeout:    time.Minute,
 		RebalanceTimeout:  time.Minute,
 		QueueCapacity:     10000,
@@ -249,9 +263,11 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 	if cfg == nil {
 		cfg = &BatchConfig{
 			ReaderConfig: ReaderConfig{
-				MinBytes:    sharkutils.Pointer(1),
-				MaxBytes:    sharkutils.Pointer(10 * 1024 * 1024),
-				StartOffset: sharkutils.Pointer(kafka.FirstOffset),
+				MinBytes:         sharkutils.Pointer(1),
+				MaxBytes:         sharkutils.Pointer(10 * 1024 * 1024),
+				StartOffset:      sharkutils.Pointer(kafka.FirstOffset),
+				MaxWait:          sharkutils.Pointer(time.Second),
+				ReadBatchTimeout: sharkutils.Pointer(time.Second),
 			},
 			BatchSize:   sharkutils.Pointer(10000),
 			Timeout:     sharkutils.Pointer(time.Duration(0)),
