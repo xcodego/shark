@@ -241,7 +241,8 @@ type BatchConfig struct {
 // BatchConsumer 阻塞式批量消费消息，直到 ctx 取消、handler 返回 false 或 offset 提交最终失败。
 //
 // 每批消息交给 handler 处理，handler 返回 true 后才提交 offset（至少一次语义），
-// handler panic 会被恢复并按返回 false 处理；ctx 取消时 handler 可能收到空切片。
+// handler panic 会被恢复并按返回 false 处理。DrainChannelN 返回空切片时退出。
+// ctx 取消后不再把批次交给 handler，也不再提交 offset；未提交的消息会重新投递。
 func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, handler func([]kafka.Message) bool) {
 	if cfg == nil {
 		cfg = &BatchConfig{
@@ -294,10 +295,18 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 	go func() {
 		for {
 			messages := sharkutils.DrainChannelN(running, channel, batchSize, *cfg.Timeout)
+			// 空切片表示 channel 已关闭且取空；ctx 取消后非空批次也不再处理，未提交消息会重新投递
+			if len(messages) == 0 || running.Err() != nil {
+				return
+			}
 			result := safeHandler(messages)
 			if !result {
 				s.logger.Warn("Consumer handler returned false, stop consuming", zap.String("topic", topic), zap.String("group", group))
 				runningCalcel()
+				return
+			}
+			// handler 执行期间若 ctx 已取消，跳过提交，保持至少一次语义
+			if running.Err() != nil {
 				return
 			}
 			// 提交失败每秒重试，次数上限极大，实际等同于一直重试直到 ctx 取消
@@ -306,6 +315,10 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 				commitError = reader.CommitMessages(running, messages...)
 				if commitError == nil {
 					break
+				}
+				// ctx 取消后的提交失败属于预期退出，不记为业务错误
+				if running.Err() != nil {
+					return
 				}
 				s.logger.Warn("提交 Kafka 消息 offset 失败", zap.String("topic", reader.Config().Topic), zap.Error(commitError), zap.Int("retry", i+1))
 				time.Sleep(time.Second)
