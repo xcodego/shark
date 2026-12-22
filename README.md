@@ -402,6 +402,8 @@ sk.BatchConsumer("order-events", "order-group", nil, func(msgs []kafka.Message) 
 
 `user` 和 `password` 都非空时启用 SASL/SCRAM-SHA-512。`tls: true` 时最低 TLS 1.2。
 
+`BatchConsumer` 的 `cfg` 为 nil 时使用默认批量参数。`ReaderCount` 为同一消费组内的 Reader 数量，未配置或小于等于 0 时为 1；每个 Reader 独立攒批，handler 由内部锁保护，不会并行执行。
+
 ### RabbitMQ (`sharkrabbitmq`)
 
 ```go

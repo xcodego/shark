@@ -231,18 +231,20 @@ func (s *Client) Reader(topic string, group string, cfg *ReaderConfig) *kafka.Re
 
 // BatchConfig 配置批量消费行为，字段为 nil 时使用默认值。
 // BatchSize 为每批最多条数，默认 10000；Timeout 为读到首条后继续凑批的最长等待，默认 0，
-// 即取走通道中已有的消息就回调，不额外等待。
+// 即取走通道中已有的消息就回调，不额外等待。ReaderCount 为同一消费组内的 Reader 数量，默认 1。
 type BatchConfig struct {
 	ReaderConfig
-	BatchSize *int
-	Timeout   *time.Duration
+	BatchSize   *int
+	Timeout     *time.Duration
+	ReaderCount *int
 }
 
 // BatchConsumer 阻塞式批量消费消息，直到 ctx 取消、handler 返回 false 或 offset 提交最终失败。
 //
-// 每批消息交给 handler 处理，handler 返回 true 后才提交 offset（至少一次语义），
-// handler panic 会被恢复并按返回 false 处理。DrainChannelN 返回空切片时退出。
-// ctx 取消后不再把批次交给 handler，也不再提交 offset；未提交的消息会重新投递。
+// 按 ReaderCount 启动多个同组 Reader，每个 Reader 独立拉取并攒批。
+// 每批消息交给 handler 处理，handler 返回 true 后才由拉取该批的 Reader 提交 offset（至少一次语义）。
+// 内部加锁调用 handler，同一时刻只执行一次；handler panic 会被恢复并按返回 false 处理。
+// DrainChannelN 返回空切片时退出。ctx 取消后不再把批次交给 handler，也不再提交 offset；未提交的消息会重新投递。
 func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, handler func([]kafka.Message) bool) {
 	if cfg == nil {
 		cfg = &BatchConfig{
@@ -251,8 +253,9 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 				MaxBytes:    sharkutils.Pointer(10 * 1024 * 1024),
 				StartOffset: sharkutils.Pointer(kafka.FirstOffset),
 			},
-			BatchSize: sharkutils.Pointer(10000),
-			Timeout:   sharkutils.Pointer(time.Duration(0)),
+			BatchSize:   sharkutils.Pointer(10000),
+			Timeout:     sharkutils.Pointer(time.Duration(0)),
+			ReaderCount: sharkutils.Pointer(1),
 		}
 	}
 	if cfg.MinBytes == nil {
@@ -270,18 +273,41 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 	if cfg.Timeout == nil {
 		cfg.Timeout = sharkutils.Pointer(time.Duration(0))
 	}
+	if cfg.ReaderCount == nil || *cfg.ReaderCount <= 0 {
+		cfg.ReaderCount = sharkutils.Pointer(1)
+	}
+
+	running, runningCancel := context.WithCancel(s.ctx)
+	defer runningCancel()
+
+	// 保护 handler：多个 Reader 会各自攒批，但同一时刻只允许一次 handler 执行
+	var handlerLock sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < *cfg.ReaderCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.batchConsumeReader(running, runningCancel, topic, group, cfg, handler, &handlerLock)
+		}()
+	}
+	wg.Wait()
+}
+
+// batchConsumeReader 运行单个 Reader 的拉取、攒批、handler 和 offset 提交。
+// 只提交本 Reader 拉到的消息；handler 返回 false、panic 或提交最终失败时取消共享 running，让同组其他 Reader 一起退出。
+func (s *Client) batchConsumeReader(running context.Context, runningCancel context.CancelFunc, topic string, group string, cfg *BatchConfig, handler func([]kafka.Message) bool, handlerLock *sync.Mutex) {
 	reader := s.Reader(topic, group, &cfg.ReaderConfig)
 	batchSize := *cfg.BatchSize
-	// 拉取协程（本函数）与处理协程之间的缓冲，容量为两批，让拉取与处理并行
+	// 拉取协程与处理协程之间的缓冲，容量为两批，让拉取与处理并行
 	channel := make(chan kafka.Message, batchSize*2)
 	defer func() {
 		close(channel)
 		reader.Close()
 	}()
-	running, runningCalcel := context.WithCancel(s.ctx)
-	defer runningCalcel()
 
 	safeHandler := func(msgs []kafka.Message) (result bool) {
+		handlerLock.Lock()
+		defer handlerLock.Unlock()
 		defer func() {
 			if r := recover(); r != nil {
 				s.logger.Error("Consumer handler panic", zap.Any("err", r))
@@ -302,7 +328,7 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 			result := safeHandler(messages)
 			if !result {
 				s.logger.Warn("Consumer handler returned false, stop consuming", zap.String("topic", topic), zap.String("group", group))
-				runningCalcel()
+				runningCancel()
 				return
 			}
 			// handler 执行期间若 ctx 已取消，跳过提交，保持至少一次语义
@@ -327,7 +353,7 @@ func (s *Client) BatchConsumer(topic string, group string, cfg *BatchConfig, han
 				}
 			}
 			if commitError != nil {
-				runningCalcel()
+				runningCancel()
 				s.logger.Error("提交 Kafka 消息 offset 失败 panic", zap.String("topic", reader.Config().Topic), zap.Error(commitError))
 				return
 			}
