@@ -99,7 +99,7 @@ type App struct {
 	RisingWave *gorm.DB
 	// GinEngine Gin HTTP 引擎，与 HttpServer.Engine 相同。
 	GinEngine *gin.Engine
-	// HttpServer HTTP 服务，持有 GinEngine，Close 时据此优雅关闭。
+	// HttpServer HTTP 服务，持有 GinEngine。
 	HttpServer *sharkhttp.Server
 	// Ws WebSocket 服务组件。
 	Ws *sharkws.Server
@@ -117,8 +117,6 @@ type App struct {
 }
 
 const (
-	// shutdownTimeout 是关闭 HTTP 服务时等待在途请求处理完的最长时间。
-	shutdownTimeout = 10 * time.Second
 	// closeTimeout 是关闭协程池、Elasticsearch、MongoDB 时的最长等待时间。
 	closeTimeout = 5 * time.Second
 )
@@ -447,7 +445,7 @@ type AppComponent interface {
 	// Start 启动组件，应为非阻塞调用。
 	Start()
 	// Stop 停止组件并等待其后台工作结束，应在有限时间内返回，panic 会被恢复并记录日志。
-	// 调用时 HTTP、gRPC、WebSocket 入口已停止，但 Context 尚未取消，中间件客户端仍可使用。
+	// 调用时 Context 尚未取消，中间件客户端仍可使用。
 	Stop()
 }
 
@@ -458,13 +456,13 @@ func (a *App) banner() {
 	a.Logger.Info("****************server start****************")
 }
 
-// Hunt 启动组件和 gRPC 服务，阻塞直到收到 SIGTERM 或 SIGINT，然后按依赖顺序关闭 App 持有的全部组件：
-//  1. 停止入口：HTTP 优雅关闭（最长 10 秒）、gRPC 优雅停止、关闭全部 WebSocket 连接、关闭 pprof 与健康检查；
-//  2. 按传入的相反顺序调用各组件的 Stop；
-//  3. 取消 Context，等待 500ms 和已登记的 goroutine（Wg）；
-//  4. 停止后台任务：定时器、协程池、RabbitMQ（先把发布队列发完）、gRPC 客户端连接；
-//  5. 关闭数据类客户端：Elasticsearch、MongoDB、etcd、ClickHouse、RisingWave、MySQL、Redis；
-//  6. 关闭 Kafka 客户端，最后释放协程池。
+// Hunt 启动组件和 gRPC 服务，阻塞直到收到 SIGTERM 或 SIGINT，然后按依赖顺序关闭组件与中间件。
+// 底层不关闭 HTTP、gRPC、WebSocket、pprof 与健康检查等入口服务。
+//  1. 按传入的相反顺序调用各组件的 Stop；
+//  2. 取消 Context，等待 500ms 和已登记的 goroutine（Wg）；
+//  3. 停止后台任务：定时器、RabbitMQ（先把发布队列发完）、gRPC 客户端连接；
+//  4. 关闭数据类客户端：Elasticsearch、MongoDB、etcd、ClickHouse、RisingWave、MySQL、Redis；
+//  5. 关闭 Kafka 客户端，最后释放协程池。
 //
 // MinIO 客户端没有需要关闭的资源。关闭失败只记录日志，不中断后续步骤。
 // New 失败返回 error 时没有可用的 App，已创建的连接不会被自动关闭。
@@ -489,26 +487,7 @@ func (a *App) Hunt(components ...AppComponent) {
 		}
 	}
 
-	// 先停入口，不再接收新的请求和连接。
-	if a.HttpServer != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		logErr("http", a.HttpServer.Shutdown(ctx))
-		cancel()
-	}
-	if a.Grpc != nil {
-		a.Grpc.Stop()
-	}
-	if a.Ws != nil {
-		a.Ws.CloseAll()
-	}
-	if a.healthServer != nil {
-		logErr("health", a.healthServer.Close())
-	}
-	if a.pprofServer != nil {
-		logErr("pprof", a.pprofServer.Close())
-	}
-
-	// 入口已停，按相反顺序停业务组件，panic 不影响后续关闭。
+	// 按相反顺序停业务组件，panic 不影响后续关闭。
 	for i := len(components) - 1; i >= 0; i-- {
 		func() {
 			defer func() {

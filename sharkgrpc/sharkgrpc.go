@@ -131,11 +131,10 @@ func (s *Server) Stop() {
 	}
 }
 
-// Close 先 Stop 服务端，再关闭本 Server 通过 GetRpcConnection 创建的全部客户端连接，
-// 并停止对应的地址刷新协程。可重复调用；关闭后 GetRpcConnection 返回错误。
+// Close 关闭本 Server 通过 GetRpcConnection 创建的全部客户端连接，
+// 并停止对应的地址刷新协程，不停止 gRPC 服务端入口。可重复调用；关闭后 GetRpcConnection 返回错误。
 func (s *Server) Close() {
 	s.closed.Store(true)
-	s.Stop()
 	connections.Range(func(key, value any) bool {
 		c := value.(*connection)
 		if c.owner == s {
